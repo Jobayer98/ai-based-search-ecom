@@ -1,16 +1,21 @@
 body {
-    font-family: Arial;
-    padding: 20px;
+  background: #f8f9fa;
 }
 
-nav a {
-    margin-right: 20px;
-    text-decoration: none;
-    font-weight: bold;
+.card img {
+  height: 220px;
+  object-fit: cover;
 }
 
-.product {
-    border: 1px solid #ddd;
-    padding: 10px;
-    margin: 10px 0;
+.card {
+  border-radius: 12px;
+}
+
+.navbar-brand {
+  font-weight: bold;
+  font-size: 1.4rem;
+}
+
+.alert {
+  font-size: 14px;
 }

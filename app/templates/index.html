@@ -1,18 +1,55 @@
 {% extends "layout.html" %}
 {% block content %}
 
-<h1>Vector Search Demo</h1>
+<div class="text-center mb-5">
+    <h1 class="fw-bold">Search Products</h1>
+    <p class="text-muted">Use text or upload an image to search visually</p>
+</div>
 
-<form action="/ui/search/text" method="POST">
-    <input type="text" name="query" placeholder="Search products..." required>
-    <button type="submit">Search</button>
-</form>
+<div class="row justify-content-center">
+    <div class="col-md-8">
 
-<hr>
+        <!-- Unified Search Bar -->
+        <div class="card shadow-sm p-4">
 
-<form action="/ui/search/image" method="POST" enctype="multipart/form-data">
-    <input type="file" name="image" required>
-    <button type="submit">Search by Image</button>
-</form>
+            <form method="POST" action="/ui/search/text" enctype="multipart/form-data">
+
+                <div class="input-group">
+
+                    <!-- Text Search Input -->
+                    <input 
+                        type="text" 
+                        name="query" 
+                        class="form-control form-control-lg" 
+                        placeholder="Search by name, description, style..." 
+                        aria-label="Search"
+                    >
+
+                    <!-- Search Button -->
+                    <button class="btn btn-primary btn-lg px-4" type="submit">
+                        <i class="bi bi-search"></i> Search
+                    </button>
+
+                    <!-- Image Search Button -->
+                    <label for="imageUpload" class="btn btn-secondary btn-lg px-3 ms-2">
+                        <i class="bi bi-image"></i>
+                    </label>
+
+                    <input 
+                        type="file" 
+                        id="imageUpload" 
+                        name="image"
+                        accept="image/*" 
+                        class="d-none"
+                        onchange="this.form.action='/ui/search/image'; this.form.submit();"
+                    >
+                </div>
+
+            </form>
+
+        </div>
+
+    </div>
+</div>
 
 {% endblock %}

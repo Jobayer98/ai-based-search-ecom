@@ -90,7 +90,8 @@ async def search_text(payload: TextSearchRequest):
     results = client.search(
         collection_name=COLLECTION,
         query_vector=vector,
-        limit=payload.limit
+        limit=payload.limit,
+        score_threshold=0.6
     )
 
     return {"products": [r.payload for r in results]}

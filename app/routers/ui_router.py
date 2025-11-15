@@ -4,6 +4,8 @@ from fastapi.responses import HTMLResponse
 from app.utils.qdrant_client import client, COLLECTION
 from app.services.embedding_service import embed_text, embed_image
 from app.utils.file_utils import download_temp_image
+from app.utils.s3_utils import upload_to_s3
+
 from sqlalchemy.orm import Session
 from fastapi import Depends
 from app.db.database import get_db
@@ -48,14 +50,14 @@ async def handle_upload(
         name=name,
         description=description,
         price=price,
-        image_path=image_path
+        image_path=image_url
     )
     db.add(product)
     db.commit()
 
     # Embeddings
     text_vec = embed_text(name + " " + description)
-    img_vec = embed_image(image_path)
+    img_vec = embed_image(temp_img_path)
     vector = [(t + i) / 2 for t, i in zip(text_vec, img_vec)]
 
     client.upsert(
@@ -68,7 +70,7 @@ async def handle_upload(
                 "name": name,
                 "description": description,
                 "price": price,
-                "image_path": image_path
+                "image_path": image_url
             }
         }]
     )
@@ -84,7 +86,7 @@ async def handle_upload(
 async def search_text(request: Request, query: str = Form(...)):
     vector = embed_text(query)
 
-    results = client.search(COLLECTION, vector, limit=10)
+    results = client.search(COLLECTION, vector, limit=4, score_threshold=0.6)
     products = [r.payload for r in results]
 
     return templates.TemplateResponse("search_results.html", {
@@ -108,7 +110,7 @@ async def search_image(request: Request, image: UploadFile = Form(...)):
     
     try:
         vector = embed_image(temp_filename)
-        results = client.search(COLLECTION, vector, limit=10)
+        results = client.search(COLLECTION, vector, limit=4, score_threshold=0.8)
         products = [r.payload for r in results]
     finally:
         # Clean up temporary file

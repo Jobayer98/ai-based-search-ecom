@@ -1,14 +1,30 @@
-{% extends "layout.html" %} {% block content %}
+{% extends "layout.html" %}
+{% block content %}
 
-<h2>Search Results for: {{ query }}</h2>
+<h2 class="fw-bold mb-4">Search Results</h2>
 
-{% if products %} {% for p in products %}
-<div class="product">
-  <img src="{{ p.image_path }}" width="150" />
-  <h3>{{ p.name }}</h3>
-  <p>{{ p.description }}</p>
-  <p><b>${{ p.price }}</b></p>
+{% if products %}
+<div class="row">
+
+    {% for p in products %}
+    <div class="col-md-4 mb-4">
+        <div class="card shadow-sm h-100">
+
+            <img src="{{ p.image_path or p.image_url }}" class="card-img-top">
+
+            <div class="card-body">
+                <h5 class="card-title">{{ p.name }}</h5>
+                <p class="card-text text-muted">{{ p.description[:80] }}...</p>
+                <p class="fw-bold">${{ p.price }}</p>
+            </div>
+
+        </div>
+    </div>
+    {% endfor %}
+
 </div>
-{% endfor %} {% else %}
-<p>No products found.</p>
-{% endif %} {% endblock %}
+{% else %}
+<p class="text-muted">No products found.</p>
+{% endif %}
+
+{% endblock %}
