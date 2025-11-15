@@ -1,36 +1,18 @@
-from fastapi import APIRouter
+from fastapi import APIRouter, UploadFile, Form
+import uuid, os
 
+from app.utils.qdrant_client import client, COLLECTION
+from app.services.embedding_service import embed_text, embed_image, merge_vectors
+from app.utils.file_utils import save_upload_file
+from app.routers.product_schema import TextSearchRequest, ProductResponse
 from app.models.product import Product
-from app.routers.schema import ProductResponse
-
-
 
 router = APIRouter(
     prefix="/products",
-    tags=["Products"],
-    responses={
-        200: {
-            "description": "Success",
-            "content": {
-                "application/json": {
-                    "example": {
-                        "status": "success",
-                        "message": "Products retrieved successfully",
-                        "data": [],
-                    }
-                }
-            },
-        },
-    },
+    tags=["Products"]
 )
 
-@router.post("/")
-def create_product(product: Product):
-    return ProductResponse(
-        status="success",
-        message="Product created successfully",
-        data=[product],
-    )
+os.makedirs("product_images", exist_ok=True)
 
 @router.get("/")
 def get_products():
@@ -40,41 +22,71 @@ def get_products():
         data=[],
     )
 
+@router.post("/")
+async def create_product(
+    name: str = Form(...),
+    description: str = Form(...),
+    price: float = Form(...),
+    image: UploadFile = Form(...)
+):
+    # Save image
+    image_path = save_upload_file(image)
 
-@router.get("/{product_id}")
-def get_product(product_id: int):
-    return ProductResponse(
-        status="success",
-        message="Product retrieved successfully",
-        data=Product(
-            id=product_id,
-            name="Product 1",
-            description="Product 1 description",
-            price=100.0,
-            image_url="https://example.com/product1.jpg",
-        ),
-    )
+    # Embeddings
+    text_vec = embed_text(name + " " + description)
+    img_vec = embed_image(image_path)
 
-@router.patch("/{product_id}")
-def update_product(product_id: int, product: Product):
-    return ProductResponse(
-        status="success",
-        message="Product updated successfully",
-        data= Product(
-            id=product_id,
-            name=product.name,
-            description=product.description,
-            price=product.price,
-            image_url=product.image_url,
-        ),
-    )
+    final_vec = merge_vectors(text_vec, img_vec)
 
-@router.delete("/{product_id}")
-def delete_product(product_id: int):
-    return ProductResponse(
-        status="success",
-        message="Product deleted successfully",
-        data= {
+    product_id = str(uuid.uuid4())
+
+    client.upsert(
+        collection_name=COLLECTION,
+        points=[{
             "id": product_id,
-        },
+            "vector": final_vec,
+            "payload": {
+                "id": product_id,
+                "name": name,
+                "description": description,
+                "price": price,
+                "image_path": image_path
+            }
+        }]
     )
+
+    return {
+        "message": "Product uploaded successfully!",
+        "product": {
+            "id": product_id,
+            "name": name,
+            "description": description,
+            "price": price,
+            "image_path": image_path
+        }
+    }
+
+@router.post("/search/text")
+async def search_text(payload: TextSearchRequest):
+    vector = embed_text(payload.query)
+
+    results = client.search(
+        collection_name=COLLECTION,
+        query_vector=vector,
+        limit=payload.limit
+    )
+
+    return {"products": [r.payload for r in results]}
+
+@router.post("/search/image")
+async def search_image(file: UploadFile, limit: int = 10):
+    file_path = save_upload_file(file)
+    vector = embed_image(file_path)
+
+    results = client.search(
+        collection_name=COLLECTION,
+        query_vector=vector,
+        limit=limit
+    )
+
+    return {"products": [r.payload for r in results]}
