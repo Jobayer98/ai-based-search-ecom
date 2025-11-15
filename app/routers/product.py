@@ -1,9 +1,13 @@
-from fastapi import APIRouter, UploadFile, Form
+from fastapi import APIRouter, UploadFile, Form, Depends
 import uuid, os
+
+from app.db.database import get_db
+from app.db.models import ProductDB
 
 from app.utils.qdrant_client import client, COLLECTION
 from app.services.embedding_service import embed_text, embed_image, merge_vectors
 from app.utils.file_utils import save_upload_file
+from sqlalchemy.orm import Session
 from app.routers.product_schema import TextSearchRequest, ProductResponse
 from app.models.product import Product
 
@@ -29,8 +33,23 @@ async def create_product(
     price: float = Form(...),
     image: UploadFile = Form(...)
 ):
+
+    product_id = str(uuid.uuid4())
+
     # Save image
     image_path = save_upload_file(image)
+
+     # 2️⃣ Save product in Postgres
+    db_product = ProductDB(
+        id=product_id,
+        name=name,
+        description=description,
+        price=price,
+        image_path=image_path
+    )
+    db.add(db_product)
+    db.commit()
+    db.refresh(db_product)
 
     # Embeddings
     text_vec = embed_text(name + " " + description)
@@ -57,13 +76,7 @@ async def create_product(
 
     return {
         "message": "Product uploaded successfully!",
-        "product": {
-            "id": product_id,
-            "name": name,
-            "description": description,
-            "price": price,
-            "image_path": image_path
-        }
+        "product": db_product
     }
 
 @router.post("/search/text")

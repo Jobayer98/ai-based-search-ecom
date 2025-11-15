@@ -5,3 +5,6 @@ sentence-transformers
 pillow
 python-multipart
 pydantic
+sqlalchemy
+psycopg2-binary
+dotenv
