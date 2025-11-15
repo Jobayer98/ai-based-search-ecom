@@ -14,7 +14,7 @@ init_qdrant_client()
 
 # Templates & static
 app.mount("/static", StaticFiles(directory="app/static"), name="static")
-app.mount("/product_images", StaticFiles(directory="product_images"), name="product_images")
+
 templates = Jinja2Templates(directory="app/templates")
 
 # Routers

@@ -3,7 +3,7 @@ from fastapi import APIRouter, Request, UploadFile, Form
 from fastapi.responses import HTMLResponse
 from app.utils.qdrant_client import client, COLLECTION
 from app.services.embedding_service import embed_text, embed_image
-from app.utils.file_utils import save_upload_file
+from app.utils.file_utils import download_temp_image
 from sqlalchemy.orm import Session
 from fastapi import Depends
 from app.db.database import get_db
@@ -37,7 +37,10 @@ async def handle_upload(
     db: Session = Depends(get_db)
 ):
     product_id = str(uuid.uuid4())
-    image_path = save_upload_file(image)
+    image_url = upload_to_s3(image)
+
+    # Download temporary image for embedding
+    temp_img_path = download_temp_image(image_url)
 
     # Save product in Postgres
     product = ProductDB(
@@ -94,11 +97,23 @@ async def search_text(request: Request, query: str = Form(...)):
 # Image Search UI
 @router.post("/ui/search/image", response_class=HTMLResponse)
 async def search_image(request: Request, image: UploadFile = Form(...)):
-    file_path = save_upload_file(image)
-    vector = embed_image(file_path)
-
-    results = client.search(COLLECTION, vector, limit=10)
-    products = [r.payload for r in results]
+    # Save uploaded file temporarily
+    temp_filename = f"temp_images/{uuid.uuid4()}.jpg"
+    import os
+    os.makedirs("temp_images", exist_ok=True)
+    
+    with open(temp_filename, "wb") as buffer:
+        content = await image.read()
+        buffer.write(content)
+    
+    try:
+        vector = embed_image(temp_filename)
+        results = client.search(COLLECTION, vector, limit=10)
+        products = [r.payload for r in results]
+    finally:
+        # Clean up temporary file
+        if os.path.exists(temp_filename):
+            os.remove(temp_filename)
 
     return templates.TemplateResponse("search_results.html", {
         "request": request,

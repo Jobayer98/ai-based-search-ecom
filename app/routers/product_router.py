@@ -1,12 +1,13 @@
-from fastapi import APIRouter, UploadFile, Form, Depends
+from fastapi import APIRouter, UploadFile, Form, File, Depends
 import uuid, os
 
 from app.db.database import get_db
 from app.db.models import ProductDB
 
+from app.utils.s3_utils import upload_to_s3
 from app.utils.qdrant_client import client, COLLECTION
 from app.services.embedding_service import embed_text, embed_image, merge_vectors
-from app.utils.file_utils import save_upload_file
+from app.utils.file_utils import download_temp_image
 from sqlalchemy.orm import Session
 from app.routers.product_schema import TextSearchRequest, ProductResponse
 from app.models.product import Product
@@ -33,21 +34,25 @@ async def create_product(
     name: str = Form(...),
     description: str = Form(...),
     price: float = Form(...),
-    image: UploadFile = Form(...)
+    image: UploadFile = File(...),
+    db: Session = Depends(get_db)
 ):
 
     product_id = str(uuid.uuid4())
 
     # Save image
-    image_path = save_upload_file(image)
+    image_url = upload_to_s3(image)
 
-     # 2️⃣ Save product in Postgres
+    # Download temporary image for embedding
+    temp_img_path = download_temp_image(image_url)
+
+     # Save product in Postgres
     db_product = ProductDB(
         id=product_id,
         name=name,
         description=description,
         price=price,
-        image_path=image_path
+        image_path=image_url
     )
     db.add(db_product)
     db.commit()
@@ -55,11 +60,8 @@ async def create_product(
 
     # Embeddings
     text_vec = embed_text(name + " " + description)
-    img_vec = embed_image(image_path)
-
+    img_vec = embed_image(temp_img_path)
     final_vec = merge_vectors(text_vec, img_vec)
-
-    product_id = str(uuid.uuid4())
 
     client.upsert(
         collection_name=COLLECTION,
@@ -71,7 +73,7 @@ async def create_product(
                 "name": name,
                 "description": description,
                 "price": price,
-                "image_path": image_path
+                "image_path": image_url
             }
         }]
     )
@@ -95,13 +97,25 @@ async def search_text(payload: TextSearchRequest):
 
 @router.post("/search/image")
 async def search_image(file: UploadFile, limit: int = 10):
-    file_path = save_upload_file(file)
-    vector = embed_image(file_path)
-
-    results = client.search(
-        collection_name=COLLECTION,
-        query_vector=vector,
-        limit=limit
-    )
-
-    return {"products": [r.payload for r in results]}
+    # Save uploaded file temporarily
+    temp_filename = f"temp_images/{uuid.uuid4()}.jpg"
+    os.makedirs("temp_images", exist_ok=True)
+    
+    with open(temp_filename, "wb") as buffer:
+        content = await file.read()
+        buffer.write(content)
+    
+    try:
+        vector = embed_image(temp_filename)
+        
+        results = client.search(
+            collection_name=COLLECTION,
+            query_vector=vector,
+            limit=limit
+        )
+        
+        return {"products": [r.payload for r in results]}
+    finally:
+        # Clean up temporary file
+        if os.path.exists(temp_filename):
+            os.remove(temp_filename)

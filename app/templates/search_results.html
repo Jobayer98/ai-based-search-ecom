@@ -1,19 +1,14 @@
-{% extends "layout.html" %}
-{% block content %}
+{% extends "layout.html" %} {% block content %}
 
 <h2>Search Results for: {{ query }}</h2>
 
-{% if products %}
-    {% for p in products %}
-    <div class="product">
-        <img src="/{{ p.image_path }}" width="150">
-        <h3>{{ p.name }}</h3>
-        <p>{{ p.description }}</p>
-        <p><b>${{ p.price }}</b></p>
-    </div>
-    {% endfor %}
-{% else %}
+{% if products %} {% for p in products %}
+<div class="product">
+  <img src="{{ p.image_path }}" width="150" />
+  <h3>{{ p.name }}</h3>
+  <p>{{ p.description }}</p>
+  <p><b>${{ p.price }}</b></p>
+</div>
+{% endfor %} {% else %}
 <p>No products found.</p>
-{% endif %}
-
-{% endblock %}
+{% endif %} {% endblock %}
