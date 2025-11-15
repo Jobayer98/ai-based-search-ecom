@@ -1,0 +1,107 @@
+from fastapi.templating import Jinja2Templates
+from fastapi import APIRouter, Request, UploadFile, Form
+from fastapi.responses import HTMLResponse
+from app.utils.qdrant_client import client, COLLECTION
+from app.services.embedding_service import embed_text, embed_image
+from app.utils.file_utils import save_upload_file
+from sqlalchemy.orm import Session
+from fastapi import Depends
+from app.db.database import get_db
+from app.db.models import ProductDB
+import uuid
+
+router = APIRouter(tags=["UI"])
+
+templates = Jinja2Templates(directory="app/templates")
+
+# Home page with buttons
+@router.get("/ui", response_class=HTMLResponse)
+def ui_home(request: Request):
+    return templates.TemplateResponse("index.html", {"request": request})
+
+
+# Upload Form UI
+@router.get("/ui/upload", response_class=HTMLResponse)
+def upload_page(request: Request):
+    return templates.TemplateResponse("upload.html", {"request": request})
+
+
+# Handle Upload
+@router.post("/ui/upload", response_class=HTMLResponse)
+async def handle_upload(
+    request: Request,
+    name: str = Form(...),
+    description: str = Form(...),
+    price: float = Form(...),
+    image: UploadFile = Form(...),
+    db: Session = Depends(get_db)
+):
+    product_id = str(uuid.uuid4())
+    image_path = save_upload_file(image)
+
+    # Save product in Postgres
+    product = ProductDB(
+        id=product_id,
+        name=name,
+        description=description,
+        price=price,
+        image_path=image_path
+    )
+    db.add(product)
+    db.commit()
+
+    # Embeddings
+    text_vec = embed_text(name + " " + description)
+    img_vec = embed_image(image_path)
+    vector = [(t + i) / 2 for t, i in zip(text_vec, img_vec)]
+
+    client.upsert(
+        collection_name=COLLECTION,
+        points=[{
+            "id": product_id,
+            "vector": vector,
+            "payload": {
+                "id": product_id,
+                "name": name,
+                "description": description,
+                "price": price,
+                "image_path": image_path
+            }
+        }]
+    )
+
+    return templates.TemplateResponse("upload.html", {
+        "request": request,
+        "success": "Product uploaded successfully!"
+    })
+
+
+# Text Search UI
+@router.post("/ui/search/text", response_class=HTMLResponse)
+async def search_text(request: Request, query: str = Form(...)):
+    vector = embed_text(query)
+
+    results = client.search(COLLECTION, vector, limit=10)
+    products = [r.payload for r in results]
+
+    return templates.TemplateResponse("search_results.html", {
+        "request": request,
+        "products": products,
+        "query": query
+    })
+
+
+# Image Search UI
+@router.post("/ui/search/image", response_class=HTMLResponse)
+async def search_image(request: Request, image: UploadFile = Form(...)):
+    file_path = save_upload_file(image)
+    vector = embed_image(file_path)
+
+    results = client.search(COLLECTION, vector, limit=10)
+    products = [r.payload for r in results]
+
+    return templates.TemplateResponse("search_results.html", {
+        "request": request,
+        "products": products,
+        "query": "Image Search"
+    })

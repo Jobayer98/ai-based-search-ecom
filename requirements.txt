@@ -8,3 +8,4 @@ pydantic
 sqlalchemy
 psycopg2-binary
 dotenv
+jinja2

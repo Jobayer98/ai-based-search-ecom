@@ -19,11 +19,13 @@ router = APIRouter(
 os.makedirs("product_images", exist_ok=True)
 
 @router.get("/")
-def get_products():
+def get_products(db: Session = Depends(get_db)):
+    products = db.query(ProductDB).all()
+    product_items = [Product.model_validate(p) for p in products]
     return ProductResponse(
         status="success",
         message="Products retrieved successfully",
-        data=[],
+        data=product_items,
     )
 
 @router.post("/")
@@ -76,7 +78,7 @@ async def create_product(
 
     return {
         "message": "Product uploaded successfully!",
-        "product": db_product
+        "product": Product.model_validate(db_product)
     }
 
 @router.post("/search/text")

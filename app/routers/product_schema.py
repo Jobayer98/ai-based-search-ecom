@@ -6,7 +6,7 @@ from app.models.product import Product
 class ProductResponse(BaseModel):
     status: str
     message: str
-    data: list[Product] | Product | dict[str, int]
+    data: list[Product]
 
 class TextSearchRequest(BaseModel):
     query: str

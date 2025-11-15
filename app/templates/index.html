@@ -1,0 +1,18 @@
+{% extends "layout.html" %}
+{% block content %}
+
+<h1>Vector Search Demo</h1>
+
+<form action="/ui/search/text" method="POST">
+    <input type="text" name="query" placeholder="Search products..." required>
+    <button type="submit">Search</button>
+</form>
+
+<hr>
+
+<form action="/ui/search/image" method="POST" enctype="multipart/form-data">
+    <input type="file" name="image" required>
+    <button type="submit">Search by Image</button>
+</form>
+
+{% endblock %}

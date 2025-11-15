@@ -1,9 +1,11 @@
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict
 
 class Product(BaseModel):
-    id: int
+    id: str
     name: str
     description: str
     price: float
-    image_url: str
+    image_path: str
+
+    model_config = ConfigDict(from_attributes=True)
 

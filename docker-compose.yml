@@ -1,17 +1,17 @@
 services:
-  fastapi:
-    build: .
-    container_name: fastapi_app
-    restart: always
-    env_file: .env
-    ports:
-      - "8000:8000"
-    volumes:
-      - .:/app
-      - ./product_images:/app/product_images
-    depends_on:
-      - postgres
-      - qdrant
+  # fastapi:
+  #   build: .
+  #   container_name: fastapi_app
+  #   restart: always
+  #   env_file: .env
+  #   ports:
+  #     - "8000:8000"
+  #   volumes:
+  #     - .:/app
+  #     - ./product_images:/app/product_images
+  #   depends_on:
+  #     - postgres
+  #     - qdrant
 
   postgres:
     image: postgres:15-alpine
