@@ -9,7 +9,7 @@ from app.db.models import ProductDB
 
 from app.utils.s3_utils import upload_to_s3
 from app.utils.qdrant_client import client, COLLECTION
-from app.services.embedding_service import embed_text, embed_image, merge_vectors
+from app.services.embedding_service import embed_text, embed_image, merge_vectors, hybrid_search_score, keyword_match_score
 from app.utils.file_utils import download_temp_image
 from sqlalchemy.orm import Session
 from app.routers.product_schema import TextSearchRequest, ProductResponse, TextSearchResponse, SearchResult
@@ -142,11 +142,12 @@ async def create_product(
         raise HTTPException(status_code=500, detail="Failed to create product. Please try again.")
 
 
-@router.get("/search/text", response_model=TextSearchResponse, summary="Search products by text", description="Search products using natural language queries. Supports searching by name, description, and tags.")
+@router.get("/search/text", response_model=TextSearchResponse, summary="Hybrid search products by text", description="Search products using hybrid approach combining semantic similarity and keyword matching for improved accuracy.")
 async def search_text(
     query: str = Query(..., description="Search query (product name, description, or tags)", example="premium shoes"),
     limit: int = Query(default=10, ge=1, le=50, description="Maximum number of results to return"),
-    min_score: float = Query(default=0.5, ge=0.0, le=1.0, description="Minimum similarity score (0.0-1.0)"),
+    min_score: float = Query(default=0.3, ge=0.0, le=1.0, description="Minimum hybrid score (0.0-1.0)"),
+    semantic_weight: float = Query(default=0.7, ge=0.0, le=1.0, description="Weight for semantic vs keyword search (0.7 = 70% semantic, 30% keyword)"),
     tags_only: bool = Query(default=False, description="Search only in product tags")
 ):
     import time
@@ -156,47 +157,63 @@ async def search_text(
         if not query.strip():
             raise HTTPException(status_code=400, detail="Search query cannot be empty")
         
-        # Enhanced query processing
         search_query = query.lower().strip()
         
-        # If tags_only is True, search only in tags
+        # Semantic search component
         if tags_only:
-            # For tag-only search, we still use the full embedding but filter results
             vector = embed_text(search_query)
         else:
-            # Enhanced query with context
             enhanced_query = f"product {search_query} item"
             vector = embed_text(enhanced_query)
 
-        results = client.search(
+        # Get more results for hybrid re-ranking
+        semantic_results = client.search(
             collection_name=COLLECTION,
             query_vector=vector,
-            limit=limit,
-            score_threshold=min_score
+            limit=limit * 3,  # Get more candidates for re-ranking
+            score_threshold=0.2  # Lower threshold for initial filtering
         )
 
-        # Filter by tags if tags_only is enabled
-        filtered_results = []
-        for r in results:
+        # Hybrid scoring and re-ranking
+        hybrid_results = []
+        for r in semantic_results:
+            # Skip if tags_only and query not in tags
             if tags_only:
                 product_tags = r.payload.get('tags', '').lower()
-                if search_query in product_tags:
-                    filtered_results.append(r)
-            else:
-                filtered_results.append(r)
+                if search_query not in product_tags:
+                    continue
+            
+            # Calculate keyword matching score
+            product_text = f"{r.payload.get('name', '')} {r.payload.get('description', '')} {r.payload.get('category', '')} {r.payload.get('tags', '')}"
+            keyword_score = keyword_match_score(search_query, product_text)
+            
+            # Combine scores
+            hybrid_score = hybrid_search_score(r.score, keyword_score, semantic_weight)
+            
+            if hybrid_score >= min_score:
+                hybrid_results.append({
+                    'result': r,
+                    'hybrid_score': hybrid_score,
+                    'semantic_score': r.score,
+                    'keyword_score': keyword_score
+                })
+        
+        # Sort by hybrid score and limit results
+        hybrid_results.sort(key=lambda x: x['hybrid_score'], reverse=True)
+        hybrid_results = hybrid_results[:limit]
         
         search_results = [
             SearchResult(
-                id=r.id,
-                score=round(r.score, 4),
-                payload=r.payload
-            ) for r in filtered_results
+                id=hr['result'].id,
+                score=round(hr['hybrid_score'], 4),
+                payload=hr['result'].payload
+            ) for hr in hybrid_results
         ]
         
         search_time = round((time.time() - start_time) * 1000, 2)
         
         return TextSearchResponse(
-            query=query,
+            query=f"{query} (hybrid: {int(semantic_weight*100)}% semantic, {int((1-semantic_weight)*100)}% keyword)",
             total_results=len(search_results),
             results=search_results,
             search_time_ms=search_time
@@ -204,12 +221,16 @@ async def search_text(
     except HTTPException:
         raise
     except Exception as e:
-        logger.error(f"Text search failed: {str(e)}")
+        logger.error(f"Hybrid search failed: {str(e)}")
         raise HTTPException(status_code=500, detail="Search failed. Please try again.")
 
 
-@router.post("/search/image", response_model=TextSearchResponse, summary="Search products by image", description="Upload an image to find visually similar products using AI-powered image recognition.")
-async def search_image(file: UploadFile = File(...), limit: int = 10):
+@router.post("/search/image", response_model=TextSearchResponse, summary="Search products by image with hybrid scoring", description="Upload an image to find visually similar products with optional text refinement for hybrid search.")
+async def search_image(
+    file: UploadFile = File(...), 
+    limit: int = 10,
+    text_query: str = Query(default="", description="Optional text to refine image search results")
+):
     
     # Validate file
     if not file.content_type or not file.content_type.startswith('image/'):
@@ -235,33 +256,50 @@ async def search_image(file: UploadFile = File(...), limit: int = 10):
         
         vector = embed_image(temp_filename)
         
+        # Get image search results
         results = client.search(
             collection_name=COLLECTION,
             query_vector=vector,
-            limit=limit,
-            score_threshold=0.7
+            limit=limit * 2 if text_query.strip() else limit,
+            score_threshold=0.6
         )
         
-        out = []
-        for r in results:
-            out.append({
-                "id": r.id,
-                "score": r.score,
-                "payload": r.payload
-            })
-        
-        search_results = [
-            SearchResult(
-                id=r.id,
-                score=round(r.score, 4),
-                payload=r.payload
-            ) for r in results
-        ]
+        # Apply hybrid scoring if text query provided
+        if text_query.strip():
+            hybrid_results = []
+            for r in results:
+                product_text = f"{r.payload.get('name', '')} {r.payload.get('description', '')} {r.payload.get('category', '')} {r.payload.get('tags', '')}"
+                keyword_score = keyword_match_score(text_query.strip(), product_text)
+                hybrid_score = hybrid_search_score(r.score, keyword_score, 0.8)  # Favor image similarity
+                
+                hybrid_results.append({
+                    'result': r,
+                    'hybrid_score': hybrid_score
+                })
+            
+            hybrid_results.sort(key=lambda x: x['hybrid_score'], reverse=True)
+            hybrid_results = hybrid_results[:limit]
+            
+            search_results = [
+                SearchResult(
+                    id=hr['result'].id,
+                    score=round(hr['hybrid_score'], 4),
+                    payload=hr['result'].payload
+                ) for hr in hybrid_results
+            ]
+        else:
+            search_results = [
+                SearchResult(
+                    id=r.id,
+                    score=round(r.score, 4),
+                    payload=r.payload
+                ) for r in results
+            ]
 
         search_time = round((time.time() - start_time) * 1000, 2)
         
         return TextSearchResponse(
-            query="Image Search",
+            query=f"Image Search{' + ' + text_query if text_query.strip() else ''}",
             total_results=len(search_results),
             results=search_results,
             search_time_ms=search_time

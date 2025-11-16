@@ -2,7 +2,7 @@ from fastapi.templating import Jinja2Templates
 from fastapi import APIRouter, Request, UploadFile, Form
 from fastapi.responses import HTMLResponse
 from app.utils.qdrant_client import client, COLLECTION
-from app.services.embedding_service import embed_text, embed_image
+from app.services.embedding_service import embed_text, embed_image, hybrid_search_score, keyword_match_score
 from app.utils.file_utils import download_temp_image
 from app.utils.s3_utils import upload_to_s3
 
@@ -81,7 +81,7 @@ async def handle_upload(
     })
 
 
-# Text Search UI
+# Hybrid Text Search UI
 @router.post("/ui/search/text", response_class=HTMLResponse)
 async def search_text(request: Request, query: str = Form(...)):
     try:
@@ -93,9 +93,27 @@ async def search_text(request: Request, query: str = Form(...)):
                 "error": "Search query cannot be empty"
             })
         
-        vector = embed_text(query)
-        results = client.search(COLLECTION, vector, limit=5, score_threshold=0.6)
-        products = [r.payload for r in results]
+        # Semantic search
+        enhanced_query = f"product {query.strip()} item"
+        vector = embed_text(enhanced_query)
+        semantic_results = client.search(COLLECTION, vector, limit=15, score_threshold=0.2)
+        
+        # Hybrid scoring and re-ranking
+        hybrid_results = []
+        for r in semantic_results:
+            product_text = f"{r.payload.get('name', '')} {r.payload.get('description', '')} {r.payload.get('category', '')} {r.payload.get('tags', '')}"
+            keyword_score = keyword_match_score(query.strip(), product_text)
+            hybrid_score = hybrid_search_score(r.score, keyword_score, 0.7)
+            
+            if hybrid_score >= 0.3:
+                hybrid_results.append({
+                    'payload': r.payload,
+                    'hybrid_score': hybrid_score
+                })
+        
+        # Sort by hybrid score and limit
+        hybrid_results.sort(key=lambda x: x['hybrid_score'], reverse=True)
+        products = [hr['payload'] for hr in hybrid_results[:8]]
 
         return templates.TemplateResponse("search_results.html", {
             "request": request,
@@ -111,9 +129,9 @@ async def search_text(request: Request, query: str = Form(...)):
         })
 
 
-# Image Search UI
+# Hybrid Image Search UI
 @router.post("/ui/search/image", response_class=HTMLResponse)
-async def search_image(request: Request, image: UploadFile = Form(...)):
+async def search_image(request: Request, image: UploadFile = Form(...), text_query: str = Form(default="")):
     temp_filename = None
     try:
         # Validate file
@@ -143,13 +161,32 @@ async def search_image(request: Request, image: UploadFile = Form(...)):
             buffer.write(content)
         
         vector = embed_image(temp_filename)
-        results = client.search(COLLECTION, vector, limit=4, score_threshold=0.8)
-        products = [r.payload for r in results]
+        results = client.search(COLLECTION, vector, limit=8 if text_query.strip() else 6, score_threshold=0.7)
+        
+        # Apply hybrid scoring if text query provided
+        if text_query.strip():
+            hybrid_results = []
+            for r in results:
+                product_text = f"{r.payload.get('name', '')} {r.payload.get('description', '')} {r.payload.get('category', '')} {r.payload.get('tags', '')}"
+                keyword_score = keyword_match_score(text_query.strip(), product_text)
+                hybrid_score = hybrid_search_score(r.score, keyword_score, 0.8)
+                
+                hybrid_results.append({
+                    'payload': r.payload,
+                    'hybrid_score': hybrid_score
+                })
+            
+            hybrid_results.sort(key=lambda x: x['hybrid_score'], reverse=True)
+            products = [hr['payload'] for hr in hybrid_results[:6]]
+            query_display = f"Image + Text: {text_query}"
+        else:
+            products = [r.payload for r in results]
+            query_display = "Image Search"
         
         return templates.TemplateResponse("search_results.html", {
             "request": request,
             "products": products,
-            "query": "Image Search"
+            "query": query_display
         })
     except Exception as e:
         return templates.TemplateResponse("search_results.html", {
