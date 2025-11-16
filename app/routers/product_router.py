@@ -1,4 +1,4 @@
-from fastapi import APIRouter, UploadFile, Form, File, Depends, HTTPException
+from fastapi import APIRouter, UploadFile, Form, File, Depends, HTTPException, Query
 import uuid, os
 import logging
 
@@ -12,7 +12,7 @@ from app.utils.qdrant_client import client, COLLECTION
 from app.services.embedding_service import embed_text, embed_image, merge_vectors
 from app.utils.file_utils import download_temp_image
 from sqlalchemy.orm import Session
-from app.routers.product_schema import TextSearchRequest, ProductResponse
+from app.routers.product_schema import TextSearchRequest, ProductResponse, TextSearchResponse, SearchResult
 from app.models.product import Product
 
 router = APIRouter(
@@ -22,7 +22,7 @@ router = APIRouter(
 
 os.makedirs("product_images", exist_ok=True)
 
-@router.get("/")
+@router.get("/", response_model=ProductResponse, summary="Get all products", description="Retrieve a list of all products in the database.")
 def get_products(db: Session = Depends(get_db)):
     try:
         products = db.query(ProductDB).all()
@@ -36,11 +36,13 @@ def get_products(db: Session = Depends(get_db)):
         logger.error(f"Failed to retrieve products: {str(e)}")
         raise HTTPException(status_code=500, detail="Failed to retrieve products")
 
-@router.post("/")
+@router.post("/", summary="Create a new product", description="Upload a new product with image, name, description, price, category, and optional tags for better searchability.")
 async def create_product(
     name: str = Form(...),
     description: str = Form(...),
     price: float = Form(...),
+    category: str = Form("", description="Product category (e.g., 'shoes', 'clothing', 'electronics')"),
+    tags: str = Form("", description="Comma-separated tags (e.g., 'cheap,premium,best')"),
     image: UploadFile = File(...),
     db: Session = Depends(get_db)
 ):
@@ -67,14 +69,17 @@ async def create_product(
             name=name,
             description=description,
             price=price,
-            image_path=image_url
+            image_path=image_url,
+            tags=tags.strip() if tags else None,
+            category=category.strip() if category else None
         )
         db.add(db_product)
         db.commit()
         db.refresh(db_product)
 
-        # Embeddings
-        text_vec = embed_text(name + " " + description)
+        # Embeddings - include category and tags in text embedding
+        text_content = f"{name} {description} {category} {tags}".strip()
+        text_vec = embed_text(text_content)
         img_vec = embed_image(temp_img_path)
         final_vec = merge_vectors(text_vec, img_vec)
 
@@ -88,7 +93,9 @@ async def create_product(
                     "name": name,
                     "description": description,
                     "price": price,
-                    "image_path": image_url
+                    "image_path": image_url,
+                    "tags": tags,
+                    "category": category
                 }
             }]
         )
@@ -104,39 +111,76 @@ async def create_product(
         logger.error(f"Product creation failed: {str(e)}")
         raise HTTPException(status_code=500, detail="Failed to create product. Please try again.")
 
-@router.post("/search/text")
-async def search_text(payload: TextSearchRequest):
+
+@router.get("/search/text", response_model=TextSearchResponse, summary="Search products by text", description="Search products using natural language queries. Supports searching by name, description, and tags.")
+async def search_text(
+    query: str = Query(..., description="Search query (product name, description, or tags)", example="premium shoes"),
+    limit: int = Query(default=10, ge=1, le=50, description="Maximum number of results to return"),
+    min_score: float = Query(default=0.5, ge=0.0, le=1.0, description="Minimum similarity score (0.0-1.0)"),
+    tags_only: bool = Query(default=False, description="Search only in product tags")
+):
+    import time
+    start_time = time.time()
+    
     try:
-        if not payload.query.strip():
+        if not query.strip():
             raise HTTPException(status_code=400, detail="Search query cannot be empty")
         
-        vector = embed_text(payload.query)
+        # Enhanced query processing
+        search_query = query.lower().strip()
+        
+        # If tags_only is True, search only in tags
+        if tags_only:
+            # For tag-only search, we still use the full embedding but filter results
+            vector = embed_text(search_query)
+        else:
+            # Enhanced query with context
+            enhanced_query = f"product {search_query} item"
+            vector = embed_text(enhanced_query)
 
         results = client.search(
             collection_name=COLLECTION,
             query_vector=vector,
-            limit=payload.limit,
-            score_threshold=0.5
+            limit=limit,
+            score_threshold=min_score
         )
 
-        out = []
-        
+        # Filter by tags if tags_only is enabled
+        filtered_results = []
         for r in results:
-            out.append({
-                "id": r.id,
-                "score": r.score,
-                "payload": r.payload
-            })
+            if tags_only:
+                product_tags = r.payload.get('tags', '').lower()
+                if search_query in product_tags:
+                    filtered_results.append(r)
+            else:
+                filtered_results.append(r)
         
-        return out
+        search_results = [
+            SearchResult(
+                id=r.id,
+                score=round(r.score, 4),
+                payload=r.payload
+            ) for r in filtered_results
+        ]
+        
+        search_time = round((time.time() - start_time) * 1000, 2)
+        
+        return TextSearchResponse(
+            query=query,
+            total_results=len(search_results),
+            results=search_results,
+            search_time_ms=search_time
+        )
     except HTTPException:
         raise
     except Exception as e:
         logger.error(f"Text search failed: {str(e)}")
         raise HTTPException(status_code=500, detail="Search failed. Please try again.")
 
-@router.post("/search/image")
-async def search_image(file: UploadFile, limit: int = 5):
+
+@router.post("/search/image", response_model=TextSearchResponse, summary="Search products by image", description="Upload an image to find visually similar products using AI-powered image recognition.")
+async def search_image(file: UploadFile = File(...), limit: int = 10):
+    
     # Validate file
     if not file.content_type or not file.content_type.startswith('image/'):
         raise HTTPException(status_code=400, detail="Only image files are allowed")
@@ -146,6 +190,8 @@ async def search_image(file: UploadFile, limit: int = 5):
     
     temp_filename = None
     try:
+        import time
+        start_time = time.time()
         # Save uploaded file temporarily
         temp_filename = f"temp_images/{uuid.uuid4()}.jpg"
         os.makedirs("temp_images", exist_ok=True)
@@ -162,7 +208,8 @@ async def search_image(file: UploadFile, limit: int = 5):
         results = client.search(
             collection_name=COLLECTION,
             query_vector=vector,
-            limit=limit
+            limit=limit,
+            score_threshold=0.7
         )
         
         out = []
@@ -173,7 +220,22 @@ async def search_image(file: UploadFile, limit: int = 5):
                 "payload": r.payload
             })
         
-        return out
+        search_results = [
+            SearchResult(
+                id=r.id,
+                score=round(r.score, 4),
+                payload=r.payload
+            ) for r in results
+        ]
+
+        search_time = round((time.time() - start_time) * 1000, 2)
+        
+        return TextSearchResponse(
+            query="Image Search",
+            total_results=len(search_results),
+            results=search_results,
+            search_time_ms=search_time
+        )
     except HTTPException:
         raise
     except Exception as e:

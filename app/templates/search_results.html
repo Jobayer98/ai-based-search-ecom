@@ -21,6 +21,18 @@
             <div class="card-body">
                 <h5 class="card-title">{{ p.name }}</h5>
                 <p class="card-text text-muted">{{ p.description[:80] }}...</p>
+                {% if p.category %}
+                <div class="mb-2">
+                    <span class="badge bg-primary">{{ p.category }}</span>
+                </div>
+                {% endif %}
+                {% if p.tags %}
+                <div class="mb-2">
+                    {% for tag in p.tags.split(',') %}
+                    <span class="badge bg-secondary me-1">{{ tag.strip() }}</span>
+                    {% endfor %}
+                </div>
+                {% endif %}
                 <p class="fw-bold">${{ p.price }}</p>
             </div>
 
