@@ -3,6 +3,12 @@
 
 <h2 class="fw-bold mb-4">Search Results</h2>
 
+{% if error %}
+<div class="alert alert-danger" role="alert">
+    <i class="bi bi-exclamation-triangle"></i> {{ error }}
+</div>
+{% endif %}
+
 {% if products %}
 <div class="row">
 
@@ -24,7 +30,9 @@
 
 </div>
 {% else %}
+{% if not error %}
 <p class="text-muted">No products found.</p>
+{% endif %}
 {% endif %}
 
 {% endblock %}
