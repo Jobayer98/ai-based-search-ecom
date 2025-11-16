@@ -22,16 +22,46 @@ router = APIRouter(
 
 os.makedirs("product_images", exist_ok=True)
 
-@router.get("/", response_model=ProductResponse, summary="Get all products", description="Retrieve a list of all products in the database.")
-def get_products(db: Session = Depends(get_db)):
+@router.get("/", summary="Get all products", description="Retrieve a list of all products with pagination and filtering options.")
+def get_products(
+    page: int = Query(default=1, ge=1, description="Page number"),
+    limit: int = Query(default=20, ge=1, le=100, description="Items per page"),
+    category: str = Query(default=None, description="Filter by category"),
+    min_price: float = Query(default=None, ge=0, description="Minimum price filter"),
+    max_price: float = Query(default=None, ge=0, description="Maximum price filter"),
+    db: Session = Depends(get_db)
+):
     try:
-        products = db.query(ProductDB).all()
+        # Build query with filters
+        query = db.query(ProductDB)
+        
+        if category:
+            query = query.filter(ProductDB.category.ilike(f"%{category}%"))
+        if min_price is not None:
+            query = query.filter(ProductDB.price >= min_price)
+        if max_price is not None:
+            query = query.filter(ProductDB.price <= max_price)
+        
+        # Get total count
+        total = query.count()
+        
+        # Apply pagination
+        offset = (page - 1) * limit
+        products = query.offset(offset).limit(limit).all()
+        
         product_items = [Product.model_validate(p) for p in products]
-        return ProductResponse(
-            status="success",
-            message="Products retrieved successfully",
-            data=product_items,
-        )
+        
+        return {
+            "status": "success",
+            "message": f"Retrieved {len(product_items)} products",
+            "data": product_items,
+            "pagination": {
+                "page": page,
+                "limit": limit,
+                "total": total,
+                "pages": (total + limit - 1) // limit
+            }
+        }
     except Exception as e:
         logger.error(f"Failed to retrieve products: {str(e)}")
         raise HTTPException(status_code=500, detail="Failed to retrieve products")

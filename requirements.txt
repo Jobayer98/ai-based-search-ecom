@@ -10,3 +10,15 @@ psycopg2-binary
 dotenv
 jinja2
 boto3
+fastapi
+uvicorn
+sqlalchemy
+psycopg2-binary
+qdrant-client
+sentence-transformers
+pillow
+python-multipart
+jinja2
+boto3
+requests
+pandas

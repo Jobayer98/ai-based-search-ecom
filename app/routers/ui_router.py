@@ -29,56 +29,56 @@ def upload_page(request: Request):
 
 
 # Handle Upload
-# @router.post("/ui/upload", response_class=HTMLResponse)
-# async def handle_upload(
-#     request: Request,
-#     name: str = Form(...),
-#     description: str = Form(...),
-#     price: float = Form(...),
-#     image: UploadFile = Form(...),
-#     db: Session = Depends(get_db)
-# ):
-#     product_id = str(uuid.uuid4())
-#     image_url = upload_to_s3(image)
+@router.post("/ui/upload", response_class=HTMLResponse)
+async def handle_upload(
+    request: Request,
+    name: str = Form(...),
+    description: str = Form(...),
+    price: float = Form(...),
+    image: UploadFile = Form(...),
+    db: Session = Depends(get_db)
+):
+    product_id = str(uuid.uuid4())
+    image_url = upload_to_s3(image)
 
-#     # Download temporary image for embedding
-#     temp_img_path = download_temp_image(image_url)
+    # Download temporary image for embedding
+    temp_img_path = download_temp_image(image_url)
 
-#     # Save product in Postgres
-#     product = ProductDB(
-#         id=product_id,
-#         name=name,
-#         description=description,
-#         price=price,
-#         image_path=image_url
-#     )
-#     db.add(product)
-#     db.commit()
+    # Save product in Postgres
+    product = ProductDB(
+        id=product_id,
+        name=name,
+        description=description,
+        price=price,
+        image_path=image_url
+    )
+    db.add(product)
+    db.commit()
 
-#     # Embeddings
-#     text_vec = embed_text(name + " " + description)
-#     img_vec = embed_image(temp_img_path)
-#     vector = [(t + i) / 2 for t, i in zip(text_vec, img_vec)]
+    # Embeddings
+    text_vec = embed_text(name + " " + description)
+    img_vec = embed_image(temp_img_path)
+    vector = [(t + i) / 2 for t, i in zip(text_vec, img_vec)]
 
-#     client.upsert(
-#         collection_name=COLLECTION,
-#         points=[{
-#             "id": product_id,
-#             "vector": vector,
-#             "payload": {
-#                 "id": product_id,
-#                 "name": name,
-#                 "description": description,
-#                 "price": price,
-#                 "image_path": image_url
-#             }
-#         }]
-#     )
+    client.upsert(
+        collection_name=COLLECTION,
+        points=[{
+            "id": product_id,
+            "vector": vector,
+            "payload": {
+                "id": product_id,
+                "name": name,
+                "description": description,
+                "price": price,
+                "image_path": image_url
+            }
+        }]
+    )
 
-#     return templates.TemplateResponse("upload.html", {
-#         "request": request,
-#         "success": "Product uploaded successfully!"
-#     })
+    return templates.TemplateResponse("upload.html", {
+        "request": request,
+        "success": "Product uploaded successfully!"
+    })
 
 
 # Text Search UI
@@ -94,7 +94,7 @@ async def search_text(request: Request, query: str = Form(...)):
             })
         
         vector = embed_text(query)
-        results = client.search(COLLECTION, vector, limit=4, score_threshold=0.6)
+        results = client.search(COLLECTION, vector, limit=5, score_threshold=0.6)
         products = [r.payload for r in results]
 
         return templates.TemplateResponse("search_results.html", {
